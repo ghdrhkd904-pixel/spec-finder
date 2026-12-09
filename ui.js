@@ -1,7 +1,7 @@
 // 화면 — 토큰 입력, 검색·결과 목록, 페이지 보기, 즐겨찾기, PDF 추가, 설정
 import { CONFIG } from './config.js';
 import { getToken, setToken, clearToken, checkConnection, ApiError } from './github-api.js';
-import { loadIndex, loadSynonyms, search, findClause, getDoc, snippet, nearestClause } from './search.js';
+import { loadIndex, loadSynonyms, search, findClause, getDoc, getDocs, clauseCount, snippet, nearestClause } from './search.js';
 import { openPdf, renderPage, enablePinch } from './viewer.js';
 import { cacheClear } from './cache.js';
 import { loadBookmarks, getBookmarks, findBookmark, saveBookmark, deleteBookmark } from './bookmarks.js';
@@ -142,7 +142,7 @@ function resultItem(r, i, onClick = () => openViewer(i, 'main')) {
   sub.className = 'clause';
   if (r.kind === 'clause') {
     const c = r.clause;
-    sub.textContent = `${c.foundClause} ${c.title}${c.exact ? '' : ` (‘${c.clause}’ 제목을 못 찾아 첫 하위 조항으로 안내)`}`;
+    sub.textContent = `${c.foundClause} ${c.title}${c.exact ? '' : ` (‘${c.clause}’ 제목을 못 찾아 가장 가까운 곳으로 안내)`}`;
   } else if (doc) {
     const c = nearestClause(r.docId, r.p);
     if (c) sub.textContent = `${c.clause} ${c.title}`;
@@ -210,6 +210,7 @@ async function openViewer(i, from = 'main') {
 function closeViewer() {
   show(state.returnTo);
   if (state.returnTo === 'bm') { renderBookmarks(); return; }
+  if (state.returnTo === 'lib') return;
   const hit = state.hit;
   runSearchSilently();
   $('#results').children[hit]?.scrollIntoView({ block: 'center' });
@@ -375,6 +376,51 @@ function renderBookmarks() {
   })));
 }
 
+// ── 등록된 규격 목록 ──────────────────────────────
+
+// 규격 목록 화면 열기
+function openLibrary() {
+  history.pushState({ lib: true }, '');
+  show('lib');
+  renderLibrary();
+  window.scrollTo(0, 0);
+}
+
+// 규격 목록 그리기 (누르면 그 규격 첫 쪽으로)
+function renderLibrary() {
+  const list = getDocs();
+  const pages = list.reduce((n, d) => n + d.pages, 0);
+  $('#lib-status').textContent = list.length
+    ? `${list.length}권 · ${pages}쪽 · 누르면 첫 쪽이 열립니다 (◀ ▶로 다른 규격)`
+    : '아직 등록된 규격이 없습니다. 검색 화면 위 ⇪ 버튼으로 PDF를 추가하세요.';
+  const results = list.map((d) => ({ docId: d.id, p: 1, terms: [] }));
+  $('#lib-list').replaceChildren(...list.map((d, i) => {
+    const li = document.createElement('li');
+    const btn = document.createElement('button');
+    btn.className = 'result lib';
+    const head = document.createElement('div');
+    head.className = 'rhead';
+    const title = document.createElement('strong');
+    title.textContent = docLabel(d);
+    const pg = document.createElement('span');
+    pg.className = 'page';
+    pg.textContent = `${d.pages}쪽`;
+    head.append(title, pg);
+    if (d.ocrPages?.length) head.append(badge(`OCR ${d.ocrPages.length}쪽`, '스캔본이라 글자 인식(OCR)한 쪽 수'));
+    const sub = document.createElement('div');
+    sub.className = 'clause';
+    sub.textContent = d.source || d.file;
+    const info = document.createElement('div');
+    info.className = 'snippet';
+    const n = clauseCount(d.id);
+    info.textContent = `조항 ${n}개${d.addedAt ? ` · 등록 ${d.addedAt.slice(0, 10)}` : ''}`;
+    btn.append(head, sub, info);
+    btn.addEventListener('click', () => { state.results = results; state.terms = []; openViewer(i, 'lib'); });
+    li.append(btn);
+    return li;
+  }));
+}
+
 // ── PDF 추가 ──────────────────────────────
 
 // 업로드 창 열기
@@ -515,9 +561,11 @@ function bindEvents() {
 
   $('#v-back').addEventListener('click', () => history.back());
   $('#bm-back').addEventListener('click', () => history.back());
+  $('#lib-back').addEventListener('click', () => history.back());
+  $('#open-lib').addEventListener('click', openLibrary);
   window.addEventListener('popstate', () => {
     if (!$('#viewer').hidden) closeViewer();
-    else if (!$('#bm').hidden) { show('main'); runSearchSilently(); }
+    else if (!$('#bm').hidden || !$('#lib').hidden) { show('main'); runSearchSilently(); }
   });
   $('#v-prev-hit').addEventListener('click', () => goHit(state.hit - 1));
   $('#v-next-hit').addEventListener('click', () => goHit(state.hit + 1));

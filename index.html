@@ -49,7 +49,10 @@
       <button data-filter="AEIC" class="chip">AEIC</button>
       <button data-filter="ETC" class="chip">기타</button>
     </nav>
-    <p id="status" class="status" role="status"></p>
+    <div class="status-row">
+      <p id="status" class="status" role="status"></p>
+      <button id="open-lib" class="link" title="등록된 규격 목록 보기">규격 목록 ›</button>
+    </div>
     <p id="syn-note" class="syn-note" hidden></p>
     <div id="upload-banner" class="banner" hidden></div>
     <div id="recent" class="recent" hidden>
@@ -86,6 +89,16 @@
         <button id="v-zoom-in" aria-label="확대">＋</button>
       </div>
     </footer>
+  </section>
+
+  <!-- 등록된 규격 목록 화면 -->
+  <section id="lib" class="screen" hidden>
+    <header class="topbar">
+      <button id="lib-back" class="icon" aria-label="뒤로">←</button>
+      <h2 class="screen-title">등록된 규격</h2>
+    </header>
+    <p id="lib-status" class="status" role="status"></p>
+    <ol id="lib-list" class="results"></ol>
   </section>
 
   <!-- 즐겨찾기 목록 화면 -->

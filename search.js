@@ -53,6 +53,10 @@ export async function loadIndex(onStatus = () => {}) {
 
 // 문서 정보
 export const getDoc = (id) => docMap.get(id);
+// 등록된 규격 전체 (규격명 순)
+export const getDocs = () => [...docs].sort((a, b) => a.standard.localeCompare(b.standard, 'en', { numeric: true }) || String(a.edition).localeCompare(String(b.edition)));
+// 규격의 조항 개수
+export const clauseCount = (id) => clauses[id]?.length || 0;
 // 페이지 본문
 export const getPageText = (id, p) => pages[id]?.[p - 1]?.text || '';
 
@@ -152,11 +156,17 @@ export function search(q, filter = 'ALL') {
 
 // ── 조항 바로가기 ("60840 12.4.3", "IEC 60840 Annex B", "CS9 E.3") ──────────────
 
-const CLAUSE_TOKEN = /^(annex\s+[a-z]|[a-z]\.\d+(?:\.\d+)*|\d+(?:\.\d+)*)$/i;
+const CLAUSE_TOKEN = /^((?:annex|appendix)\s+[a-z]|[a-z]\.\d+(?:\.\d+)*|\d+(?:\.\d+)*)$/i;
 const ORG_TOKEN = /^(iec|aeic|icea|ieee|ks|en|bs|kepco)$/i;
 
 // 규격 번호 부분 (IEC 60840 → "60840", AEIC CS9 → "cs9")
 const docNumber = (doc) => (doc.standard.split(/\s+/)[1] || doc.id).toLowerCase();
+// 입력한 번호가 이 규격인지 (CS9 → CS9-24처럼 뒤의 연도 표시는 없어도 됨)
+function numberMatches(doc, num) {
+  const plain = (s) => s.replace(/[^a-z0-9]/g, '');
+  const dn = docNumber(doc);
+  return dn === num || plain(dn) === plain(num) || plain(dn.replace(/-\d{2}$/, '')) === plain(num);
+}
 
 // 조항 바로가기 형식이면 [{docId, clause, title, p, exact}] 반환, 아니면 null
 export function findClause(q) {
@@ -166,9 +176,9 @@ export function findClause(q) {
   const num = tokens[0].toLowerCase();
   const want = tokens.slice(1).join(' ');
   if (!CLAUSE_TOKEN.test(want)) return null;
-  const targets = docs.filter((d) => docNumber(d) === num || docNumber(d).replace(/[^a-z0-9]/g, '') === num.replace(/[^a-z0-9]/g, ''));
+  const targets = docs.filter((d) => numberMatches(d, num));
   if (!targets.length) return null;
-  const key = /^annex/i.test(want) ? `Annex ${want.slice(-1).toUpperCase()}` : want.toUpperCase();
+  const key = /^(annex|appendix)/i.test(want) ? `Annex ${want.slice(-1).toUpperCase()}` : want.toUpperCase();
   const found = [];
   for (const d of targets) {
     const list = clauses[d.id] || [];
@@ -178,6 +188,8 @@ export function findClause(q) {
       // 정확한 조항이 없으면 그 아래 첫 하위 조항(12.4 → 12.4.1, Annex B → B.1)
       const prefix = key.startsWith('Annex ') ? `${key.slice(-1)}.` : `${key}.`;
       c = list.filter((x) => x.clause.toUpperCase().startsWith(prefix)).sort((a, b) => a.p - b.p)[0];
+      // E.3처럼 부속서 하위 조항을 못 찾으면 부속서 E 시작 쪽으로
+      if (!c && /^[A-Z]\./.test(key)) c = list.find((x) => x.clause === `Annex ${key[0]}`);
       exact = false;
     }
     if (c) found.push({ docId: d.id, clause: key, title: c.title, p: c.p, exact, foundClause: c.clause });
