@@ -1,0 +1,31 @@
+// 설정값 모음 — 저장소 이름·경로·라이브러리 주소는 여기서만 바꾼다
+const isLocal = ['localhost', '127.0.0.1'].includes(location.hostname);
+
+export const CONFIG = {
+  version: 'v0.2',
+  owner: 'ghdrhkd904-pixel',
+  repo: 'spec-library',
+  branch: 'main',
+  // 내 PC에서 시험할 때만 가짜 API 주소를 쓸 수 있음 (실제 사이트에서는 항상 api.github.com)
+  apiBase: (isLocal && localStorage.getItem('sf.devApi')) || 'https://api.github.com',
+  paths: {
+    docs: 'index/docs.json',
+    searchIndex: 'index/search-index.json',
+    searchMeta: 'index/search-meta.json',
+    pages: (id) => `index/pages/${id}.json`,
+    clauses: (id) => `index/clauses/${id}.json`,
+  },
+  maxResults: 50,
+  debounceMs: 300,
+  snippetChars: 60,
+  // 화면 라이브러리 (고정 버전). minisearch 버전은 spec-library 워크플로의 MINISEARCH_VERSION과 같아야 함
+  libs: {
+    minisearch: 'https://cdn.jsdelivr.net/npm/minisearch@7.2.0/dist/es/index.js',
+    pdfjs: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/legacy/build/pdf.min.mjs',
+    pdfWorker: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/legacy/build/pdf.worker.min.mjs',
+  },
+  links: {
+    newToken: 'https://github.com/settings/personal-access-tokens/new',
+    guide: 'https://github.com/ghdrhkd904-pixel/spec-finder#readme',
+  },
+};

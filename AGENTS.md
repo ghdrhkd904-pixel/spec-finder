@@ -15,12 +15,12 @@
 - 자동 작업(Actions)은 Python 3.12(표준 라이브러리) + ocrmypdf + poppler(pdftotext, pdfinfo) + Node(minisearch 색인 직렬화).
 - 화면은 모바일 우선(폭 360px 기준) 반응형. 글자 16px 이상, 버튼 44px 이상.
 - 설정값(저장소 이름, 브랜치, 경로)은 config.js 한 곳에 모은다.
-- 파일 역할 분리: github-api.js(API 호출) / search.js(검색) / viewer.js(PDF 표시·강조) / ui.js(화면).
+- 파일 역할 분리: github-api.js(API 호출) / search.js(검색) / viewer.js(PDF 표시·강조) / ui.js(화면) / cache.js(기기 저장 IndexedDB).
 - 주석은 한국어로, 함수마다 "무엇을 하는지" 한 줄.
 - 인코딩 UTF-8, 파일명은 영어.
 
 ## 3. 데이터 형식
-- index/docs.json: [{id, title, standard, edition, file, pages, ocrPages:[...], sha, addedAt}]  (sha = GitHub API의 파일 sha와 같은 값)
+- index/docs.json: [{id, source(원래 파일명), title, standard, edition, file, pages, ocrPages:[...], sha, addedAt}]  (sha = GitHub API의 파일 sha와 같은 값)
 - index/pages/<docId>.json: [{p, text}]  (p는 1부터)
 - index/clauses/<docId>.json: [{clause:"12.4.3", title, p}]  (부속서는 clause:"Annex B", 하위는 "B.2.1")
 - index/search-index.json: MiniSearch.toJSON() 결과 (id:"<docId>:<p>", fields: title, text; storeFields: docId, p)

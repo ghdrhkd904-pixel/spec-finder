@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex">
+  <title>Spec Finder</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- 토큰 입력 화면 -->
+  <section id="login" class="screen" hidden>
+    <div class="card">
+      <h1>Spec Finder</h1>
+      <p class="muted">규격 검색 프로그램 · 이 기기에서 처음 한 번만 토큰을 넣어 주세요.</p>
+      <label for="token-input">GitHub 토큰 (github_pat_로 시작)</label>
+      <input id="token-input" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="github_pat_…">
+      <button id="token-save" class="primary">연결 확인</button>
+      <p id="login-msg" class="msg" role="status"></p>
+      <p class="help">
+        토큰이 없나요? <a id="new-token-link" target="_blank" rel="noopener">토큰 새로 만들기</a>
+        (저장소: spec-library 하나만, Contents: Read and write, Actions: Read-only)<br>
+        <a id="guide-link" target="_blank" rel="noopener">사용 안내 보기</a>
+      </p>
+    </div>
+  </section>
+
+  <!-- 검색 화면 -->
+  <section id="main" class="screen" hidden>
+    <header class="topbar">
+      <div class="searchbox">
+        <input id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder='검색어 (정확한 구는 "큰따옴표")' aria-label="검색어">
+      </div>
+      <button id="open-settings" class="icon" aria-label="설정">⚙</button>
+    </header>
+    <nav class="filters" aria-label="규격 종류">
+      <button data-filter="ALL" class="chip on">전체</button>
+      <button data-filter="IEC" class="chip">IEC</button>
+      <button data-filter="AEIC" class="chip">AEIC</button>
+      <button data-filter="ETC" class="chip">기타</button>
+    </nav>
+    <p id="status" class="status" role="status"></p>
+    <ol id="results" class="results"></ol>
+  </section>
+
+  <!-- 페이지 보기 화면 -->
+  <section id="viewer" class="screen viewer" hidden>
+    <header class="vbar">
+      <button id="v-back" class="icon" aria-label="뒤로">←</button>
+      <div class="vtitle">
+        <strong id="v-title"></strong>
+        <span id="v-sub" class="muted"></span>
+      </div>
+    </header>
+    <div id="v-progress" class="progress" hidden><div class="bar"></div><span class="ptext"></span></div>
+    <div id="v-host" class="vhost"></div>
+    <footer class="vtools">
+      <div class="group">
+        <button id="v-prev-hit" aria-label="이전 결과">◀<span class="lbl"> 결과</span></button>
+        <span id="v-hitpos" class="muted"></span>
+        <button id="v-next-hit" aria-label="다음 결과"><span class="lbl">결과 </span>▶</button>
+      </div>
+      <div class="group">
+        <button id="v-prev-page" aria-label="이전 페이지">‹<span class="lbl"> 쪽</span></button>
+        <button id="v-next-page" aria-label="다음 페이지"><span class="lbl">쪽 </span>›</button>
+      </div>
+      <div class="group">
+        <button id="v-zoom-out" aria-label="축소">－</button>
+        <button id="v-zoom-in" aria-label="확대">＋</button>
+      </div>
+    </footer>
+  </section>
+
+  <!-- 설정 -->
+  <dialog id="settings">
+    <h2>설정</h2>
+    <p id="set-info" class="muted"></p>
+    <button id="set-reload">색인 다시 받기</button>
+    <button id="set-clear-pdf">이 기기에 저장된 PDF 지우기</button>
+    <button id="set-logout" class="danger">로그아웃 (이 기기의 토큰 삭제)</button>
+    <p class="help"><a id="set-guide" target="_blank" rel="noopener">사용 안내</a></p>
+    <button id="set-close" class="primary">닫기</button>
+  </dialog>
+
+  <script type="module" src="ui.js"></script>
+</body>
+</html>

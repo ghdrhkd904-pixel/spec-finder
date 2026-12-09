@@ -1,0 +1,154 @@
+/* Spec Finder 화면 스타일 — 모바일 우선(360px), 글자 16px 이상, 버튼 44px 이상 */
+:root {
+  --bg: #f6f7f9;
+  --card: #fff;
+  --text: #1c2430;
+  --muted: #5c6773;
+  --line: #dde2e8;
+  --accent: #1f5fbf;
+  --accent-weak: #e7effb;
+  --danger: #b42318;
+  --mark: rgba(255, 214, 0, 0.55);
+  font-size: 16px;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  font-family: system-ui, -apple-system, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.5;
+  -webkit-text-size-adjust: 100%;
+}
+[hidden] { display: none !important; }
+button, input { font: inherit; }
+button {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--text);
+  cursor: pointer;
+}
+button:disabled { opacity: 0.4; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.danger { color: var(--danger); border-color: #f0c2bd; }
+button.icon { font-size: 22px; padding: 0; width: 44px; background: transparent; border: none; }
+input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  font-size: 16px; /* 16px 미만이면 아이폰이 자동 확대함 */
+}
+input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+a { color: var(--accent); }
+.muted { color: var(--muted); }
+.msg { min-height: 1.5em; }
+.msg.error { color: var(--danger); }
+.help { font-size: 15px; color: var(--muted); }
+
+/* 토큰 입력 화면 */
+#login { display: grid; place-items: center; min-height: 100%; padding: 16px; }
+.card {
+  width: 100%;
+  max-width: 440px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 20px;
+  display: grid;
+  gap: 10px;
+}
+.card h1 { margin: 0; font-size: 24px; }
+.card label { font-weight: 600; }
+
+/* 검색 화면 */
+#main { max-width: 860px; margin: 0 auto; }
+.topbar {
+  position: sticky; top: 0; z-index: 5;
+  display: flex; gap: 6px; align-items: center;
+  padding: 10px 10px 6px;
+  background: var(--bg);
+}
+.searchbox { flex: 1; }
+.filters { display: flex; gap: 6px; padding: 0 10px 6px; overflow-x: auto; }
+.chip { border-radius: 999px; padding: 0 16px; white-space: nowrap; }
+.chip.on { background: var(--accent-weak); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.status { margin: 4px 14px 8px; color: var(--muted); font-size: 15px; }
+.results { list-style: none; margin: 0; padding: 0 10px 40px; display: grid; gap: 8px; }
+.result {
+  display: block; width: 100%; text-align: left;
+  padding: 12px 14px; border-radius: 12px; height: auto;
+}
+.result:hover { border-color: var(--accent); }
+.rhead { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.rhead .page { color: var(--accent); font-weight: 600; }
+.badge {
+  font-size: 12px; font-weight: 700; color: #8a4b00;
+  background: #fff1d6; border: 1px solid #f3c77a; border-radius: 6px; padding: 0 6px;
+}
+.clause { color: var(--muted); font-size: 15px; margin-top: 2px; }
+.snippet { margin-top: 4px; font-size: 16px; overflow-wrap: anywhere; }
+.snippet b { background: var(--mark); font-weight: 700; border-radius: 2px; }
+
+/* 페이지 보기 화면 */
+.viewer { position: fixed; inset: 0; display: flex; flex-direction: column; background: #525659; }
+.vbar, .vtools { background: var(--card); display: flex; align-items: center; gap: 6px; padding: 4px 8px; }
+.vbar { border-bottom: 1px solid var(--line); padding-top: max(4px, env(safe-area-inset-top)); }
+.vtitle { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
+.vtitle strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vtitle span { font-size: 14px; }
+.vtools {
+  border-top: 1px solid var(--line);
+  overflow-x: auto;
+  padding-bottom: max(4px, env(safe-area-inset-bottom));
+}
+.vtools { justify-content: space-between; }
+.vtools .group { display: flex; align-items: center; gap: 4px; }
+.vtools button { padding: 0 10px; white-space: nowrap; }
+#v-hitpos { min-width: 40px; text-align: center; font-size: 14px; white-space: nowrap; }
+@media (max-width: 520px) {
+  .vtools { gap: 2px; padding-left: 4px; padding-right: 4px; }
+  .vtools .lbl { display: none; }   /* 좁은 화면은 기호만 */
+  .vtools button { padding: 0; font-size: 18px; }
+}
+.vhost {
+  flex: 1; overflow: auto; padding: 8px;
+  scrollbar-gutter: stable; /* 세로 스크롤바가 생겨도 폭이 변하지 않게 */
+  touch-action: pan-x pan-y; /* 두 손가락 확대는 프로그램이 직접 처리 */
+  -webkit-overflow-scrolling: touch;
+}
+.pdf-page { position: relative; margin: 0 auto; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.35); }
+.pdf-page canvas { display: block; }
+.progress { position: relative; height: 28px; background: #e9edf2; }
+.progress .bar { position: absolute; inset: 0 auto 0 0; background: #b9d0f2; transition: width .2s; }
+.progress .ptext { position: relative; font-size: 14px; padding: 0 10px; line-height: 28px; }
+
+/* PDF.js 텍스트 레이어 (pdf_viewer.css에서 필요한 부분만) */
+.textLayer {
+  position: absolute; text-align: initial; inset: 0; overflow: clip; opacity: 1; line-height: 1;
+  -webkit-text-size-adjust: none; text-size-adjust: none; forced-color-adjust: none;
+  transform-origin: 0 0; caret-color: CanvasText; z-index: 0;
+}
+.textLayer :is(span, br) { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; }
+.textLayer > :not(.markedContent), .textLayer .markedContent span:not(.markedContent) { z-index: 1; }
+.textLayer span.markedContent { top: 0; height: 0; }
+.textLayer ::selection { background: rgba(0, 100, 255, 0.25); }
+.textLayer .endOfContent { display: block; position: absolute; inset: 100% 0 0; z-index: 0; cursor: default; user-select: none; }
+.textLayer mark { background: var(--mark); color: transparent; border-radius: 2px; padding: 0; outline: 1px solid rgba(230, 170, 0, .8); }
+
+/* 설정 창 */
+dialog { border: none; border-radius: 14px; padding: 20px; width: min(92vw, 420px); }
+dialog::backdrop { background: rgba(0, 0, 0, .4); }
+dialog h2 { margin: 0 0 6px; }
+dialog button { display: block; width: 100%; margin-top: 8px; }
+
+@media (min-width: 720px) {
+  .topbar { padding: 16px 10px 8px; }
+}
