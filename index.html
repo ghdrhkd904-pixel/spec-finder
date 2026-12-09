@@ -6,6 +6,13 @@
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex">
   <title>Spec Finder</title>
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#1f5fbf">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="규격검색">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -30,9 +37,11 @@
   <section id="main" class="screen" hidden>
     <header class="topbar">
       <div class="searchbox">
-        <input id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder='검색어 (정확한 구는 "큰따옴표")' aria-label="검색어">
+        <input id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder='검색어 · "구" · 60840 12.4' aria-label="검색어">
       </div>
-      <button id="open-settings" class="icon" aria-label="설정">⚙</button>
+      <button id="open-bookmarks" class="icon" aria-label="즐겨찾기 목록" title="즐겨찾기 목록">★</button>
+      <button id="open-upload" class="icon" aria-label="PDF 추가" title="PDF 추가">⇪</button>
+      <button id="open-settings" class="icon" aria-label="설정" title="설정">⚙</button>
     </header>
     <nav class="filters" aria-label="규격 종류">
       <button data-filter="ALL" class="chip on">전체</button>
@@ -41,6 +50,12 @@
       <button data-filter="ETC" class="chip">기타</button>
     </nav>
     <p id="status" class="status" role="status"></p>
+    <p id="syn-note" class="syn-note" hidden></p>
+    <div id="upload-banner" class="banner" hidden></div>
+    <div id="recent" class="recent" hidden>
+      <div class="recent-head"><span class="muted">최근 검색</span><button id="recent-clear" class="link">지우기</button></div>
+      <div id="recent-list" class="recent-list"></div>
+    </div>
     <ol id="results" class="results"></ol>
   </section>
 
@@ -52,6 +67,7 @@
         <strong id="v-title"></strong>
         <span id="v-sub" class="muted"></span>
       </div>
+      <button id="v-star" class="icon star" aria-label="즐겨찾기" title="즐겨찾기·메모">☆</button>
     </header>
     <div id="v-progress" class="progress" hidden><div class="bar"></div><span class="ptext"></span></div>
     <div id="v-host" class="vhost"></div>
@@ -71,6 +87,43 @@
       </div>
     </footer>
   </section>
+
+  <!-- 즐겨찾기 목록 화면 -->
+  <section id="bm" class="screen" hidden>
+    <header class="topbar">
+      <button id="bm-back" class="icon" aria-label="뒤로">←</button>
+      <h2 class="screen-title">즐겨찾기</h2>
+      <button id="bm-refresh" class="icon" aria-label="새로고침" title="다른 기기에서 저장한 것 불러오기">⟳</button>
+    </header>
+    <p id="bm-status" class="status" role="status"></p>
+    <ol id="bm-list" class="results"></ol>
+  </section>
+
+  <!-- 즐겨찾기 메모 -->
+  <dialog id="bm-edit">
+    <h2>즐겨찾기</h2>
+    <p id="bm-edit-where" class="muted"></p>
+    <label for="bm-note">한 줄 메모</label>
+    <input id="bm-note" type="text" maxlength="200" placeholder="예: PD 시험 기준 5 pC">
+    <p id="bm-edit-msg" class="msg" role="status"></p>
+    <button id="bm-save" class="primary">저장</button>
+    <button id="bm-delete" class="danger">즐겨찾기 해제</button>
+    <button id="bm-cancel">취소</button>
+  </dialog>
+
+  <!-- PDF 추가 -->
+  <dialog id="upload">
+    <h2>PDF 추가</h2>
+    <p class="help">올리면 GitHub가 자동으로 글자 인식(OCR)과 검색 색인을 만듭니다. 보통 2~10분 걸리고, 끝나면 검색에 자동으로 들어갑니다.</p>
+    <label for="up-file">PDF 파일 (100MB 이하)</label>
+    <input id="up-file" type="file" accept="application/pdf,.pdf">
+    <label for="up-name">저장할 파일명 (기관_번호_연도.pdf)</label>
+    <input id="up-name" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="IEC_60840_2020.pdf">
+    <p id="up-msg" class="msg" role="status"></p>
+    <div id="up-progress" class="progress" hidden><div class="bar"></div><span class="ptext"></span></div>
+    <button id="up-start" class="primary">올리기</button>
+    <button id="up-close">닫기</button>
+  </dialog>
 
   <!-- 설정 -->
   <dialog id="settings">

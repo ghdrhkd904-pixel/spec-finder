@@ -2,7 +2,7 @@
 const isLocal = ['localhost', '127.0.0.1'].includes(location.hostname);
 
 export const CONFIG = {
-  version: 'v0.2',
+  version: 'v1.0',
   owner: 'ghdrhkd904-pixel',
   repo: 'spec-library',
   branch: 'main',
@@ -14,7 +14,14 @@ export const CONFIG = {
     searchMeta: 'index/search-meta.json',
     pages: (id) => `index/pages/${id}.json`,
     clauses: (id) => `index/clauses/${id}.json`,
+    synonyms: 'config/synonyms.json',
+    bookmarks: 'user/bookmarks.json',
+    inbox: 'inbox',
   },
+  maxUploadMB: 100,          // GitHub 파일 1개 한도
+  actionsPollSec: 10,        // 업로드 후 자동 작업 상태 확인 간격
+  actionsTimeoutMin: 30,     // 이 시간이 지나도 안 끝나면 확인 중단
+  recentMax: 10,             // 최근 검색어 개수
   maxResults: 50,
   debounceMs: 300,
   snippetChars: 60,

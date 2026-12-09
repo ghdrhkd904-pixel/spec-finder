@@ -15,7 +15,7 @@
 - 자동 작업(Actions)은 Python 3.12(표준 라이브러리) + ocrmypdf + poppler(pdftotext, pdfinfo) + Node(minisearch 색인 직렬화).
 - 화면은 모바일 우선(폭 360px 기준) 반응형. 글자 16px 이상, 버튼 44px 이상.
 - 설정값(저장소 이름, 브랜치, 경로)은 config.js 한 곳에 모은다.
-- 파일 역할 분리: github-api.js(API 호출) / search.js(검색) / viewer.js(PDF 표시·강조) / ui.js(화면) / cache.js(기기 저장 IndexedDB).
+- 파일 역할 분리: github-api.js(API 호출) / search.js(검색) / viewer.js(PDF 표시·강조) / ui.js(화면) / cache.js(기기 저장 IndexedDB) / bookmarks.js(즐겨찾기) / upload.js(PDF 추가).
 - 주석은 한국어로, 함수마다 "무엇을 하는지" 한 줄.
 - 인코딩 UTF-8, 파일명은 영어.
 

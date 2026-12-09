@@ -1,12 +1,18 @@
-// 화면 — 토큰 입력, 검색·결과 목록, 페이지 보기, 설정
+// 화면 — 토큰 입력, 검색·결과 목록, 페이지 보기, 즐겨찾기, PDF 추가, 설정
 import { CONFIG } from './config.js';
 import { getToken, setToken, clearToken, checkConnection, ApiError } from './github-api.js';
-import { loadIndex, search, getDoc, snippet, nearestClause } from './search.js';
+import { loadIndex, loadSynonyms, search, findClause, getDoc, snippet, nearestClause } from './search.js';
 import { openPdf, renderPage, enablePinch } from './viewer.js';
 import { cacheClear } from './cache.js';
+import { loadBookmarks, getBookmarks, findBookmark, saveBookmark, deleteBookmark } from './bookmarks.js';
+import { cleanFileName, docIdFromName, checkFile, uploadAndWatch } from './upload.js';
 
 const $ = (sel) => document.querySelector(sel);
-const state = { filter: 'ALL', results: [], total: 0, hit: -1, page: 1, docId: null, pdf: null, zoom: 1, terms: [], ready: false, info: null };
+const state = {
+  filter: 'ALL', results: [], total: 0, hit: -1, page: 1, docId: null, pdf: null, zoom: 1, terms: [],
+  ready: false, info: null, returnTo: 'main', uploading: false,
+};
+const RECENT_KEY = 'sf.recent';
 
 // 화면 하나만 보이게
 function show(id) {
@@ -15,6 +21,10 @@ function show(id) {
 
 // 상태 문구 표시
 const setStatus = (t) => { $('#status').textContent = t; };
+// 규격 이름 (판 포함)
+const docLabel = (doc) => `${doc.standard}${doc.edition ? ` (${doc.edition})` : ''}`;
+// 준비 완료 문구
+const readyText = () => `규격 ${state.info.docCount}권 · ${state.info.pageCount}쪽 검색 준비 완료`;
 
 // ── 토큰 입력 화면 ──────────────────────────────
 
@@ -38,7 +48,7 @@ async function onSaveToken() {
   try {
     const info = await checkConnection();
     if (!info.private) {
-      $('#login-msg').textContent = '⚠ spec-library가 공개(Public) 저장소입니다. 규격 보호를 위해 Private으로 바꿔 주세요.';
+      alert('⚠ spec-library가 공개(Public) 저장소입니다. 규격 보호를 위해 GitHub에서 Private으로 바꿔 주세요.');
     }
     $('#token-input').value = '';
     startApp();
@@ -52,7 +62,7 @@ async function onSaveToken() {
 
 // ── 검색 화면 ──────────────────────────────
 
-// 색인 불러오고 검색 화면 시작
+// 색인·동의어·즐겨찾기 불러오고 검색 화면 시작
 async function startApp(force = false) {
   show('main');
   state.ready = false;
@@ -60,92 +70,156 @@ async function startApp(force = false) {
   try {
     if (force) await cacheClear('index');
     state.info = await loadIndex(setStatus);
+    await loadSynonyms();
     state.ready = true;
     $('#q').disabled = false;
-    setStatus(`규격 ${state.info.docCount}권 · ${state.info.pageCount}쪽 검색 준비 완료`);
-    if ($('#q').value.trim()) runSearch(); else $('#q').focus();
+    setStatus(readyText());
+    if ($('#q').value.trim()) runSearch(); else { renderRecent(); $('#q').focus(); }
+    loadBookmarks().catch((e) => console.warn('즐겨찾기 불러오기 실패', e));
   } catch (e) {
     if (e instanceof ApiError && (e.status === 401 || e.status === 404)) { clearToken(); showLogin(e.message); return; }
     setStatus(`색인을 불러오지 못했습니다: ${e.message || e}`);
   }
 }
 
-// 검색 실행 후 결과 목록 그리기
+// 검색 실행 후 결과 목록 그리기 (조항 바로가기 형식이면 조항 카드)
 function runSearch() {
   if (!state.ready) return;
   const q = $('#q').value.trim();
   const list = $('#results');
-  if (!q) { list.replaceChildren(); setStatus(`규격 ${state.info.docCount}권 · ${state.info.pageCount}쪽 검색 준비 완료`); return; }
-  const { results, total } = search(q, state.filter);
+  $('#syn-note').hidden = true;
+  if (!q) { list.replaceChildren(); setStatus(readyText()); renderRecent(); return; }
+  $('#recent').hidden = true;
+
+  const clauseHits = findClause(q);
+  if (clauseHits) {
+    state.results = clauseHits.map((c) => ({ kind: 'clause', docId: c.docId, p: c.p, terms: [c.foundClause, c.title], clause: c }));
+    state.total = state.results.length;
+    setStatus('조항 바로가기 — 누르거나 Enter를 누르면 그 페이지로 갑니다');
+    list.replaceChildren(...state.results.map((r, i) => resultItem(r, i)));
+    return;
+  }
+
+  const { results, total, synonymsUsed } = search(q, state.filter);
   state.results = results;
   state.total = total;
+  if (synonymsUsed.length) {
+    $('#syn-note').hidden = false;
+    $('#syn-note').textContent = `동의어 포함: ${synonymsUsed.map((g) => g.join(' · ')).join(' / ')}`;
+  }
   if (!results.length) {
     list.replaceChildren();
-    setStatus(state.filter !== 'ALL'
-      ? `선택한 종류(${state.filter === 'ETC' ? '기타' : state.filter})에는 결과가 없습니다. '전체'로 바꿔 보세요.`
-      : '결과가 없습니다. 철자를 확인하거나 단어 수를 줄여 보세요.');
+    let msg = '결과가 없습니다. 철자를 확인하거나 단어 수를 줄여 보세요.';
+    if (/[가-힣]/.test(q) && !synonymsUsed.length) msg = '한글 용어는 동의어 목록에 있는 것만 영문으로 바꿔 찾습니다. 영문으로 검색하거나 동의어 목록에 추가해 주세요.';
+    else if (state.filter !== 'ALL') msg = `선택한 종류(${state.filter === 'ETC' ? '기타' : state.filter})에는 결과가 없습니다. '전체'로 바꿔 보세요.`;
+    setStatus(msg);
     return;
   }
   setStatus(total > results.length ? `${total}건 중 상위 ${results.length}건` : `${total}건`);
   list.replaceChildren(...results.map((r, i) => resultItem(r, i)));
 }
 
-// 결과 한 줄 만들기: 규격·판 / 페이지 / 조항 / 미리보기 / OCR 표시
-function resultItem(r, i) {
+// 결과 한 줄 만들기: 규격·판 / 페이지 / 조항 / 미리보기 / OCR 표시 (조항 카드·즐겨찾기도 같은 모양)
+function resultItem(r, i, onClick = () => openViewer(i, 'main')) {
   const doc = getDoc(r.docId);
-  const clause = nearestClause(r.docId, r.p);
   const li = document.createElement('li');
   const btn = document.createElement('button');
-  btn.className = 'result';
+  btn.className = `result ${r.kind || ''}`;
   const head = document.createElement('div');
   head.className = 'rhead';
   const title = document.createElement('strong');
-  title.textContent = `${doc.standard}${doc.edition ? ` (${doc.edition})` : ''}`;
+  title.textContent = doc ? docLabel(doc) : `${r.docId} (삭제된 규격)`;
   const pg = document.createElement('span');
   pg.className = 'page';
   pg.textContent = `p.${r.p}`;
   head.append(title, pg);
-  if (doc.ocrPages?.includes(r.p)) {
-    const ocr = document.createElement('span');
-    ocr.className = 'badge';
-    ocr.textContent = 'OCR';
-    ocr.title = '스캔본에서 글자를 인식한 페이지 (오타가 있을 수 있음)';
-    head.append(ocr);
-  }
+  if (doc?.ocrPages?.includes(r.p)) head.append(badge('OCR', '스캔본에서 글자를 인식한 페이지 (오타가 있을 수 있음)'));
+  if (r.kind === 'clause') head.append(badge('조항', '조항 바로가기'));
+  if (r.kind !== 'bookmark' && doc && findBookmark(r.docId, r.p)) head.append(badge('★', '즐겨찾기한 페이지'));
   btn.append(head);
-  if (clause) {
-    const c = document.createElement('div');
-    c.className = 'clause';
-    c.textContent = `${clause.clause} ${clause.title}`;
-    btn.append(c);
+
+  const sub = document.createElement('div');
+  sub.className = 'clause';
+  if (r.kind === 'clause') {
+    const c = r.clause;
+    sub.textContent = `${c.foundClause} ${c.title}${c.exact ? '' : ` (‘${c.clause}’ 제목을 못 찾아 첫 하위 조항으로 안내)`}`;
+  } else if (doc) {
+    const c = nearestClause(r.docId, r.p);
+    if (c) sub.textContent = `${c.clause} ${c.title}`;
   }
+  if (sub.textContent) btn.append(sub);
+
   const sn = document.createElement('div');
   sn.className = 'snippet';
-  sn.innerHTML = snippet(r.docId, r.p, r.terms);   // snippet()이 HTML 이스케이프 처리함
-  btn.append(sn);
-  btn.addEventListener('click', () => openViewer(i));
+  if (r.kind === 'bookmark') sn.textContent = r.note ? `📝 ${r.note}` : '(메모 없음)';
+  else if (r.kind !== 'clause') sn.innerHTML = snippet(r.docId, r.p, r.terms);   // snippet()이 HTML 이스케이프 처리함
+  if (sn.textContent) btn.append(sn);
+  btn.addEventListener('click', onClick);
   li.append(btn);
   return li;
 }
 
+// 작은 표시 딱지
+function badge(text, tip) {
+  const b = document.createElement('span');
+  b.className = 'badge';
+  b.textContent = text;
+  b.title = tip;
+  return b;
+}
+
+// ── 최근 검색어 ──────────────────────────────
+
+// 최근 검색어 목록 읽기
+const getRecent = () => { try { return JSON.parse(localStorage.getItem(RECENT_KEY)) || []; } catch { return []; } };
+
+// 검색어를 최근 목록 맨 앞에 추가 (최대 10개)
+function addRecent(q) {
+  q = q.trim();
+  if (!q) return;
+  const list = [q, ...getRecent().filter((x) => x !== q)].slice(0, CONFIG.recentMax);
+  localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+}
+
+// 검색창이 비었을 때 최근 검색어 보여주기
+function renderRecent() {
+  const list = getRecent();
+  $('#recent').hidden = !list.length;
+  $('#recent-list').replaceChildren(...list.map((q) => {
+    const b = document.createElement('button');
+    b.className = 'chip';
+    b.textContent = q;
+    b.addEventListener('click', () => { $('#q').value = q; runSearch(); });
+    return b;
+  }));
+}
+
 // ── 페이지 보기 화면 ──────────────────────────────
 
-// i번째 결과로 보기 화면 열기
-async function openViewer(i) {
-  if (!$('#viewer').hidden) {
-    await goHit(i);
-    return;
-  }
+// i번째 결과로 보기 화면 열기. from: 닫으면 돌아갈 화면
+async function openViewer(i, from = 'main') {
+  if (from === 'main') addRecent($('#q').value);
+  if (!$('#viewer').hidden) { await goHit(i); return; }
+  state.returnTo = from;
   history.pushState({ viewer: true }, '');
   show('viewer');
   await goHit(i);
 }
 
-// 보기 화면 닫기 (검색 결과 목록으로)
+// 보기 화면 닫기 (원래 목록으로)
 function closeViewer() {
-  show('main');
-  const items = $('#results').children;
-  items[state.hit]?.scrollIntoView({ block: 'center' });
+  show(state.returnTo);
+  if (state.returnTo === 'bm') { renderBookmarks(); return; }
+  const hit = state.hit;
+  runSearchSilently();
+  $('#results').children[hit]?.scrollIntoView({ block: 'center' });
+}
+
+// 즐겨찾기 표시(★)가 바뀌었을 수 있으니 목록만 다시 그림 (보던 위치 유지)
+function runSearchSilently() {
+  const y = window.scrollY;
+  if ($('#q').value.trim()) runSearch();
+  window.scrollTo(0, y);
 }
 
 // i번째 결과로 이동
@@ -153,14 +227,14 @@ async function goHit(i) {
   if (i < 0 || i >= state.results.length) return;
   state.hit = i;
   const r = state.results[i];
-  state.terms = r.terms;
+  state.terms = r.terms || [];
   await showPage(r.docId, r.p, true);
 }
 
 // 문서의 p쪽 표시 (필요하면 PDF 받기). scrollToMark면 첫 강조 위치로 스크롤
 async function showPage(docId, p, scrollToMark = false) {
   const doc = getDoc(docId);
-  if (!doc) return;
+  if (!doc) { alert('이 규격은 목록에서 삭제되었습니다.'); return; }
   p = Math.min(Math.max(1, p), doc.pages);
   if (state.docId !== docId) { state.zoom = 1; state.pdf = null; }
   state.docId = docId;
@@ -204,14 +278,23 @@ function showProgress(got, total, visible) {
 // 보기 화면 위·아래 막대 갱신
 function updateViewerBar() {
   const doc = getDoc(state.docId);
-  $('#v-title').textContent = `${doc.standard}${doc.edition ? ` (${doc.edition})` : ''}`;
+  $('#v-title').textContent = docLabel(doc);
   $('#v-sub').textContent = `p.${state.page} / ${doc.pages}`;
-  const inHit = state.hit >= 0 && state.results[state.hit]?.docId === state.docId && state.results[state.hit]?.p === state.page;
+  const cur = state.results[state.hit];
+  const inHit = cur && cur.docId === state.docId && cur.p === state.page;
   $('#v-hitpos').textContent = state.results.length ? `${inHit ? state.hit + 1 : '-'}/${state.results.length}` : '';
   $('#v-prev-hit').disabled = state.hit <= 0;
   $('#v-next-hit').disabled = state.hit >= state.results.length - 1;
   $('#v-prev-page').disabled = state.page <= 1;
   $('#v-next-page').disabled = state.page >= doc.pages;
+  updateStar();
+}
+
+// 별 버튼 모양 (즐겨찾기면 ★)
+function updateStar() {
+  const on = !!findBookmark(state.docId, state.page);
+  $('#v-star').textContent = on ? '★' : '☆';
+  $('#v-star').classList.toggle('on', on);
 }
 
 // 확대/축소 배율 바꾸고 다시 그리기 (가운데 위치 유지)
@@ -224,6 +307,172 @@ async function setZoom(z) {
   if (!out) return;
   host.scrollLeft = cx * host.scrollWidth - host.clientWidth / 2;
   host.scrollTop = cy * host.scrollHeight - host.clientHeight / 2;
+}
+
+// ── 즐겨찾기 ──────────────────────────────
+
+// 별 버튼: 메모 창 열기
+function openBookmarkEditor() {
+  const doc = getDoc(state.docId);
+  const b = findBookmark(state.docId, state.page);
+  $('#bm-edit-where').textContent = `${docLabel(doc)} · p.${state.page}`;
+  $('#bm-note').value = b?.note || '';
+  $('#bm-delete').hidden = !b;
+  $('#bm-edit-msg').textContent = '';
+  $('#bm-edit-msg').className = 'msg';
+  $('#bm-edit').showModal();
+  $('#bm-note').focus();
+}
+
+// 메모 창의 저장/해제 실행
+async function onBookmarkAction(kind) {
+  const btns = ['#bm-save', '#bm-delete', '#bm-cancel'].map($);
+  btns.forEach((b) => { b.disabled = true; });
+  $('#bm-edit-msg').className = 'msg';
+  $('#bm-edit-msg').textContent = '저장 중… (GitHub에 저장해서 다른 기기에서도 보임)';
+  try {
+    if (kind === 'save') await saveBookmark(state.docId, state.page, $('#bm-note').value.trim());
+    else await deleteBookmark(state.docId, state.page);
+    $('#bm-edit').close();
+    updateStar();
+  } catch (e) {
+    $('#bm-edit-msg').className = 'msg error';
+    $('#bm-edit-msg').textContent = `저장하지 못했습니다: ${e.message || e}`;
+  } finally {
+    btns.forEach((b) => { b.disabled = false; });
+  }
+}
+
+// 즐겨찾기 목록 화면 열기 (GitHub에서 최신 목록 받기)
+async function openBookmarks() {
+  history.pushState({ bm: true }, '');
+  show('bm');
+  renderBookmarks();
+  await refreshBookmarks();
+}
+
+// 다른 기기에서 저장한 것까지 다시 받기
+async function refreshBookmarks() {
+  $('#bm-status').textContent = '최신 목록 받는 중…';
+  try {
+    await loadBookmarks();
+    renderBookmarks();
+  } catch (e) {
+    $('#bm-status').textContent = `최신 목록을 받지 못해 이 기기에 저장된 목록을 보여줍니다: ${e.message || e}`;
+  }
+}
+
+// 즐겨찾기 목록 그리기 (눌러서 그 페이지로)
+function renderBookmarks() {
+  const list = getBookmarks();
+  $('#bm-status').textContent = list.length
+    ? `${list.length}개 · 보기 화면의 ☆를 눌러 추가/수정`
+    : '아직 없습니다. 규격 페이지를 보다가 오른쪽 위 ☆를 누르면 메모와 함께 저장됩니다.';
+  const results = list.map((b) => ({ kind: 'bookmark', docId: b.docId, p: b.p, note: b.note, terms: [] }));
+  $('#bm-list').replaceChildren(...results.map((r, i) => resultItem(r, i, () => {
+    state.results = results;
+    openViewer(i, 'bm');
+  })));
+}
+
+// ── PDF 추가 ──────────────────────────────
+
+// 업로드 창 열기
+function openUpload() {
+  if (!state.uploading) {
+    $('#up-file').value = '';
+    $('#up-name').value = '';
+    setUploadMsg('');
+    $('#up-progress').hidden = true;
+  }
+  $('#upload').showModal();
+}
+
+// 업로드 창 안내 문구
+function setUploadMsg(text, error = false) {
+  $('#up-msg').textContent = text;
+  $('#up-msg').className = error ? 'msg error' : 'msg';
+}
+
+// 파일을 고르면 저장할 파일명을 규칙에 맞게 채움
+function onPickFile() {
+  const f = $('#up-file').files[0];
+  if (!f) return;
+  $('#up-name').value = cleanFileName(f.name);
+  const mb = f.size / 1048576;
+  const same = getDoc(docIdFromName($('#up-name').value));
+  setUploadMsg(`${mb.toFixed(1)}MB${same ? ` · ⚠ 같은 이름의 규격(${docLabel(same)})이 이미 있어 올리면 교체됩니다` : ''}${$('#up-name').value ? '' : ' · 파일명을 영문으로 적어 주세요'}`);
+}
+
+// "올리기": 확인 → 업로드 → 자동 작업 진행 상태 표시 → 끝나면 색인 새로고침
+async function onStartUpload() {
+  const file = $('#up-file').files[0];
+  let name = $('#up-name').value.trim();
+  if (name && !/\.pdf$/i.test(name)) name += '.pdf';
+  const problem = checkFile(file, name);
+  if (problem) { setUploadMsg(problem, true); return; }
+  const same = getDoc(docIdFromName(name));
+  if (same && !confirm(`${docLabel(same)} 규격이 이미 있습니다. 새 파일로 교체할까요? (즐겨찾기는 그대로 남습니다)`)) return;
+
+  state.uploading = true;
+  $('#up-start').disabled = true;
+  $('#open-upload').classList.add('busy');
+  const bar = $('#up-progress');
+  bar.hidden = false;
+  const step = (pct, text) => {
+    bar.querySelector('.bar').style.width = `${pct}%`;
+    bar.querySelector('.ptext').textContent = text;
+    banner(`📤 ${name}: ${text}`);
+  };
+  try {
+    const result = await uploadAndWatch(file, name, (stage, info) => {
+      const mb = (n) => (n / 1048576).toFixed(1);
+      if (stage === 'read') step(2, '파일 읽는 중…');
+      if (stage === 'send') step(5 + Math.round((info.sent / (info.total || 1)) * 55), `올리는 중 ${mb(info.sent)} / ${mb(info.total)}MB`);
+      if (stage === 'commit') step(62, '저장 중…');
+      if (stage === 'queued') step(70, `자동 작업 대기 중… ${info.min ? `(${info.min}분)` : ''} 이 창을 닫아도 됩니다`);
+      if (stage === 'in_progress') step(85, `글자 인식·색인 만드는 중… (${info.min}분) 이 창을 닫아도 됩니다`);
+      if (stage === 'success') step(100, '완료! 검색에 추가하는 중…');
+      if (stage === 'failure') step(100, '자동 작업이 실패했습니다');
+      if (stage === 'timeout') step(100, '30분이 지나도 끝나지 않았습니다');
+      state.lastRunUrl = info.url || state.lastRunUrl;
+    });
+    if (result === 'success') {
+      state.info = await loadIndex(setStatus);
+      setStatus(readyText());
+      setUploadMsg(`✅ ${name} 추가 완료. 이제 검색됩니다.`);
+      banner(`✅ ${name} 추가 완료 — 이제 검색됩니다`, 'ok');
+      runSearchSilently();
+    } else {
+      const why = result === 'timeout' ? '시간이 오래 걸리고 있습니다' : '처리에 실패했습니다';
+      setUploadMsg(`${why}. Actions 화면에서 이유를 확인해 주세요 (실패한 파일은 inbox/failed/에 이유와 함께 있음).`, true);
+      banner(`⚠ ${name}: ${why}`, 'error', state.lastRunUrl);
+    }
+  } catch (e) {
+    setUploadMsg(`올리지 못했습니다: ${e.message || e}`, true);
+    banner(`⚠ ${name}: 올리지 못했습니다 — ${e.message || e}`, 'error');
+  } finally {
+    state.uploading = false;
+    $('#up-start').disabled = false;
+    $('#open-upload').classList.remove('busy');
+  }
+}
+
+// 검색 화면 위쪽 알림 띠 (업로드 진행 상황)
+function banner(text, kind = '', link = '') {
+  const b = $('#upload-banner');
+  b.hidden = false;
+  b.className = `banner ${kind}`;
+  b.replaceChildren(document.createTextNode(text));
+  if (link) {
+    const a = Object.assign(document.createElement('a'), { href: link, target: '_blank', rel: 'noopener', textContent: ' Actions에서 보기' });
+    b.append(a);
+  }
+  if (kind) {
+    const x = Object.assign(document.createElement('button'), { className: 'link', textContent: '닫기' });
+    x.addEventListener('click', () => { b.hidden = true; });
+    b.append(x);
+  }
 }
 
 // ── 설정 ──────────────────────────────
@@ -247,26 +496,39 @@ function bindEvents() {
 
   let timer;
   $('#q').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(runSearch, CONFIG.debounceMs); });
-  $('#q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { clearTimeout(timer); runSearch(); e.target.blur(); } });
-  for (const chip of document.querySelectorAll('.chip')) {
+  $('#q').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    clearTimeout(timer);
+    runSearch();
+    addRecent(e.target.value);
+    e.target.blur();
+    if (state.results[0]?.kind === 'clause') openViewer(0, 'main');   // 조항 바로가기는 Enter로 바로 이동
+  });
+  for (const chip of document.querySelectorAll('.filters .chip')) {
     chip.addEventListener('click', () => {
       state.filter = chip.dataset.filter;
-      for (const c of document.querySelectorAll('.chip')) c.classList.toggle('on', c === chip);
+      for (const c of document.querySelectorAll('.filters .chip')) c.classList.toggle('on', c === chip);
       runSearch();
     });
   }
+  $('#recent-clear').addEventListener('click', () => { localStorage.removeItem(RECENT_KEY); renderRecent(); });
 
   $('#v-back').addEventListener('click', () => history.back());
-  window.addEventListener('popstate', () => { if (!$('#viewer').hidden) closeViewer(); });
+  $('#bm-back').addEventListener('click', () => history.back());
+  window.addEventListener('popstate', () => {
+    if (!$('#viewer').hidden) closeViewer();
+    else if (!$('#bm').hidden) { show('main'); runSearchSilently(); }
+  });
   $('#v-prev-hit').addEventListener('click', () => goHit(state.hit - 1));
   $('#v-next-hit').addEventListener('click', () => goHit(state.hit + 1));
   $('#v-prev-page').addEventListener('click', () => showPage(state.docId, state.page - 1));
   $('#v-next-page').addEventListener('click', () => showPage(state.docId, state.page + 1));
   $('#v-zoom-in').addEventListener('click', () => setZoom(state.zoom * 1.25));
   $('#v-zoom-out').addEventListener('click', () => setZoom(state.zoom / 1.25));
+  $('#v-star').addEventListener('click', openBookmarkEditor);
   enablePinch($('#v-host'), (ratio) => setZoom(state.zoom * ratio));
   document.addEventListener('keydown', (e) => {
-    if ($('#viewer').hidden || e.target.tagName === 'INPUT') return;
+    if ($('#viewer').hidden || e.target.tagName === 'INPUT' || document.querySelector('dialog[open]')) return;
     if (e.key === 'ArrowRight' || e.key === 'PageDown') showPage(state.docId, state.page + 1);
     if (e.key === 'ArrowLeft' || e.key === 'PageUp') showPage(state.docId, state.page - 1);
     if (e.key === 'Escape') history.back();
@@ -277,6 +539,18 @@ function bindEvents() {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => setZoom(state.zoom), 300);
   });
+
+  $('#bm-save').addEventListener('click', () => onBookmarkAction('save'));
+  $('#bm-note').addEventListener('keydown', (e) => { if (e.key === 'Enter') onBookmarkAction('save'); });
+  $('#bm-delete').addEventListener('click', () => { if (confirm('이 페이지의 즐겨찾기와 메모를 지울까요?')) onBookmarkAction('delete'); });
+  $('#bm-cancel').addEventListener('click', () => $('#bm-edit').close());
+  $('#open-bookmarks').addEventListener('click', openBookmarks);
+  $('#bm-refresh').addEventListener('click', refreshBookmarks);
+
+  $('#open-upload').addEventListener('click', openUpload);
+  $('#up-file').addEventListener('change', onPickFile);
+  $('#up-start').addEventListener('click', onStartUpload);
+  $('#up-close').addEventListener('click', () => $('#upload').close());
 
   $('#open-settings').addEventListener('click', openSettings);
   $('#set-close').addEventListener('click', () => $('#settings').close());
@@ -289,6 +563,7 @@ function bindEvents() {
     if (!confirm('이 기기에서 토큰과 저장된 색인·PDF를 지웁니다. 다시 쓰려면 토큰을 새로 넣어야 합니다.')) return;
     clearToken();
     await cacheClear();
+    localStorage.removeItem(RECENT_KEY);
     $('#settings').close();
     location.reload();
   });

@@ -76,14 +76,58 @@ export function parseQuery(q) {
   return { phrases, words };
 }
 
-// 검색 실행 → [{docId, p, terms, score}] (최대 CONFIG.maxResults개) + 전체 건수
+// ── 동의어 ──────────────────────────────
+let synonyms = [];   // [["PD","partial discharge","부분방전"], ...]
+
+// 한글이 들어간 낱말인지 (한글은 색인에 없으므로 영문으로 바꿔 검색)
+const hasHangul = (s) => /[가-힣]/.test(s);
+
+// 동의어 목록 받기 (실패하면 기기에 저장된 것 사용). 받은 묶음 수 반환
+export async function loadSynonyms() {
+  try {
+    const list = await fetchJson(CONFIG.paths.synonyms);
+    if (!Array.isArray(list)) throw new Error('형식 오류');
+    synonyms = list.filter((g) => Array.isArray(g)).map((g) => g.map(String).map((s) => s.trim()).filter(Boolean)).filter((g) => g.length > 1);
+    await cacheSet('synonyms', synonyms);
+  } catch (e) {
+    synonyms = (await cacheGet('synonyms')) || [];
+    console.warn('동의어 목록을 받지 못했습니다', e);
+  }
+  return synonyms.length;
+}
+
+// 검색어 안에서 동의어 묶음 찾기 → {groups:[[...]], rest:"남은 검색어"} (긴 낱말부터, 한 번 쓴 부분은 제외)
+function findSynonymGroups(text) {
+  const cands = synonyms.flatMap((g, gi) => g.map((term) => ({ term, gi }))).sort((a, b) => b.term.length - a.term.length);
+  const used = new Set();
+  let rest = ` ${text} `;
+  for (const { term, gi } of cands) {
+    if (used.has(gi)) continue;
+    const re = hasHangul(term)
+      ? new RegExp(escapeRe(term), 'i')   // 한글은 붙여 써도 찾음 (부분방전시험)
+      : new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(term).replace(/\s+/g, '\\s+')}(?![\\p{L}\\p{N}])`, 'iu');
+    if (re.test(rest)) { used.add(gi); rest = rest.replace(re, ' '); }
+  }
+  return { groups: [...used].map((gi) => synonyms[gi]), rest: rest.trim() };
+}
+
+// ── 검색 ──────────────────────────────
+
+// 검색 실행 → {results:[{docId, p, terms, score}] (최대 CONFIG.maxResults개), total, synonymsUsed}
 export function search(q, filter = 'ALL') {
-  if (!ms) return { results: [], total: 0 };
+  if (!ms) return { results: [], total: 0, synonymsUsed: [] };
   const { phrases, words } = parseQuery(q);
-  const text = [...phrases, ...words].join(' ').trim();
-  if (!text) return { results: [], total: 0 };
-  let hits = ms.search(text, {
-    combineWith: 'AND',
+  const { groups, rest } = findSynonymGroups(words.join(' '));
+  const restWords = rest.split(/\s+/).filter((w) => w && !hasHangul(w));
+  // 동의어 묶음은 "이 중 하나라도"(OR), 나머지 낱말·구는 "모두"(AND)
+  const altGroups = groups.map((g) => g.filter((t) => !hasHangul(t))).filter((g) => g.length);
+  const queries = [
+    ...restWords,
+    ...phrases,
+    ...altGroups.map((alts) => ({ combineWith: 'OR', queries: alts.map((a) => ({ combineWith: 'AND', queries: [a] })) })),
+  ];
+  if (!queries.length) return { results: [], total: 0, synonymsUsed: groups };
+  let hits = ms.search({ combineWith: 'AND', queries }, {
     prefix: (term) => term.length >= 4,   // 4글자 이상은 앞부분 일치도 찾기 (discharge → discharges)
     boost: { title: 0.5 },
   });
@@ -93,17 +137,52 @@ export function search(q, filter = 'ALL') {
   }
   hits = hits.filter((h) => docMap.has(h.docId) && matchFilter(docMap.get(h.docId), filter));
   // 그 페이지에서 시작하는 조항 제목에 검색어가 모두 들어 있으면 위로 (표보다 본문 조항을 먼저)
-  const qWords = [...phrases, ...words].map((w) => w.toLowerCase());
+  const need = [...restWords.map((w) => [w]), ...phrases.map((p) => [p]), ...altGroups].map((alts) => alts.map((a) => a.toLowerCase()));
   for (const h of hits) {
     const titles = (clauses[h.docId] || []).filter((c) => c.p === h.p).map((c) => c.title.toLowerCase());
-    if (titles.some((t) => qWords.every((w) => t.includes(w)))) h.score *= 3;
+    if (titles.some((t) => need.every((alts) => alts.some((a) => t.includes(a))))) h.score *= 3;
   }
   hits.sort((a, b) => b.score - a.score);
   // 강조할 낱말: 구는 통째로 + 그 페이지에서 실제로 찾은 낱말들
   const results = hits.slice(0, CONFIG.maxResults).map((h) => ({
     docId: h.docId, p: h.p, score: h.score, terms: [...phrases, ...h.terms],
   }));
-  return { results, total: hits.length };
+  return { results, total: hits.length, synonymsUsed: groups };
+}
+
+// ── 조항 바로가기 ("60840 12.4.3", "IEC 60840 Annex B", "CS9 E.3") ──────────────
+
+const CLAUSE_TOKEN = /^(annex\s+[a-z]|[a-z]\.\d+(?:\.\d+)*|\d+(?:\.\d+)*)$/i;
+const ORG_TOKEN = /^(iec|aeic|icea|ieee|ks|en|bs|kepco)$/i;
+
+// 규격 번호 부분 (IEC 60840 → "60840", AEIC CS9 → "cs9")
+const docNumber = (doc) => (doc.standard.split(/\s+/)[1] || doc.id).toLowerCase();
+
+// 조항 바로가기 형식이면 [{docId, clause, title, p, exact}] 반환, 아니면 null
+export function findClause(q) {
+  let tokens = q.trim().split(/\s+/);
+  if (tokens.length >= 2 && ORG_TOKEN.test(tokens[0])) tokens = tokens.slice(1);
+  if (tokens.length < 2) return null;
+  const num = tokens[0].toLowerCase();
+  const want = tokens.slice(1).join(' ');
+  if (!CLAUSE_TOKEN.test(want)) return null;
+  const targets = docs.filter((d) => docNumber(d) === num || docNumber(d).replace(/[^a-z0-9]/g, '') === num.replace(/[^a-z0-9]/g, ''));
+  if (!targets.length) return null;
+  const key = /^annex/i.test(want) ? `Annex ${want.slice(-1).toUpperCase()}` : want.toUpperCase();
+  const found = [];
+  for (const d of targets) {
+    const list = clauses[d.id] || [];
+    let c = list.find((x) => x.clause.toUpperCase() === key.toUpperCase());
+    let exact = true;
+    if (!c) {
+      // 정확한 조항이 없으면 그 아래 첫 하위 조항(12.4 → 12.4.1, Annex B → B.1)
+      const prefix = key.startsWith('Annex ') ? `${key.slice(-1)}.` : `${key}.`;
+      c = list.filter((x) => x.clause.toUpperCase().startsWith(prefix)).sort((a, b) => a.p - b.p)[0];
+      exact = false;
+    }
+    if (c) found.push({ docId: d.id, clause: key, title: c.title, p: c.p, exact, foundClause: c.clause });
+  }
+  return found.length ? found : null;
 }
 
 // 그 페이지 앞에서 가장 가까운 조항 (너무 멀면 표시 안 함)
