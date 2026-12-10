@@ -27,7 +27,7 @@ export function checkFile(file, name) {
 
 // 업로드 → 자동 작업 끝날 때까지 상태 알림. onStep(단계, 정보) 단계: read/send/commit/queued/in_progress/success/failure/timeout
 export async function uploadAndWatch(file, name, onStep, signal) {
-  const commitSha = await uploadToInbox(file, name, (stage, sent, total) => onStep(stage, { sent, total }));
+  const commitSha = await uploadToInbox(file, name, (stage, sent, total, part, parts) => onStep(stage, { sent, total, part, parts }));
   onStep('queued', {});
   const started = Date.now();
   for (;;) {

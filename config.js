@@ -2,7 +2,7 @@
 const isLocal = ['localhost', '127.0.0.1'].includes(location.hostname);
 
 export const CONFIG = {
-  version: 'v1.2',
+  version: 'v1.3',
   owner: 'ghdrhkd904-pixel',
   repo: 'spec-library',
   branch: 'main',
@@ -19,6 +19,8 @@ export const CONFIG = {
     inbox: 'inbox',
   },
   maxUploadMB: 100,          // GitHub 파일 1개 한도
+  blobMaxMB: 35,             // 이보다 크면 조각으로 나눠 올림 (GitHub API는 한 번에 약 40MB까지)
+  partMB: 30,                // 조각 1개 크기
   actionsPollSec: 10,        // 업로드 후 자동 작업 상태 확인 간격
   actionsTimeoutMin: 30,     // 이 시간이 지나도 안 끝나면 확인 중단
   recentMax: 10,             // 최근 검색어 개수

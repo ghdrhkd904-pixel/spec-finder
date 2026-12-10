@@ -175,20 +175,37 @@ function postWithProgress(url, body, onProgress) {
 // PDF를 inbox/<name>에 올리고 커밋 id를 돌려줌 (Git Data API: 100MB까지)
 // 순서: 파일 내용(blob) 올리기 → 현재 커밋 확인 → 새 폴더 구조(tree) → 새 커밋 → main이 새 커밋을 가리키게
 export async function uploadToInbox(file, name, onProgress = () => {}) {
-  onProgress('read', 0, 0);
-  const content = await fileToBase64(file);
-  // 1) 파일 내용 올리기 — 연결이 끊기거나 GitHub가 잠깐 거절하면 2번 더 시도
-  let blob;
-  for (let attempt = 1; ; attempt++) {
-    try {
-      blob = await postWithProgress(`${repoUrl()}/git/blobs`, { content, encoding: 'base64' },
-        (sent, total) => onProgress('send', sent, total));
-      break;
-    } catch (e) {
-      if (!retryable(e) || attempt >= 3) throw stepError('파일 보내기', e);
-      onProgress('retry', attempt, 3);
-      await wait(3000 * attempt);
+  // GitHub는 한 번에 약 40MB까지만 받으므로, 큰 파일은 조각(약 30MB)으로 나눠 보냄 → 자동 작업이 다시 합침
+  const MB = 1048576;
+  const pieces = [];
+  if (file.size <= CONFIG.blobMaxMB * MB) {
+    pieces.push({ path: `${CONFIG.paths.inbox}/${name}`, start: 0, end: file.size });
+  } else {
+    const n = Math.ceil(file.size / (CONFIG.partMB * MB));
+    const pad = (i) => String(i).padStart(3, '0');
+    for (let i = 0; i < n; i++) {
+      pieces.push({ path: `${CONFIG.paths.inbox}/${name}.part${pad(i + 1)}of${pad(n)}`, start: i * CONFIG.partMB * MB, end: Math.min(file.size, (i + 1) * CONFIG.partMB * MB) });
     }
+  }
+  // 1) 파일 내용 올리기 (조각마다) — 연결이 끊기거나 GitHub가 잠깐 거절하면 2번 더 시도
+  const tree = [];
+  for (const [k, piece] of pieces.entries()) {
+    onProgress('read', k + 1, pieces.length);
+    const content = await fileToBase64(file.slice(piece.start, piece.end));
+    let blob;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        blob = await postWithProgress(`${repoUrl()}/git/blobs`, { content, encoding: 'base64' },
+          (sent, total) => onProgress('send', piece.start + (piece.end - piece.start) * (sent / (total || 1)), file.size, k + 1, pieces.length));
+        break;
+      } catch (e) {
+        if (e instanceof ApiError && /too large/i.test(e.detail)) throw stepError('파일 보내기', e);
+        if (!retryable(e) || attempt >= 3) throw stepError('파일 보내기', e);
+        onProgress('retry', attempt, 3);
+        await wait(3000 * attempt);
+      }
+    }
+    tree.push({ path: piece.path, mode: '100644', type: 'blob', sha: blob.sha });
   }
   // 2) inbox/에 넣는 저장(커밋) — 그 사이 다른 저장(자동 작업 결과 등)이 있으면 최신 기준으로 다시
   onProgress('commit', 0, 0);
@@ -196,13 +213,13 @@ export async function uploadToInbox(file, name, onProgress = () => {}) {
     try {
       const ref = await (await request(`${repoUrl()}/git/ref/heads/${CONFIG.branch}`)).json();
       const head = await (await request(`${repoUrl()}/git/commits/${ref.object.sha}`)).json();
-      const tree = await (await request(`${repoUrl()}/git/trees`, {
+      const newTree = await (await request(`${repoUrl()}/git/trees`, {
         method: 'POST',
-        body: { base_tree: head.tree.sha, tree: [{ path: `${CONFIG.paths.inbox}/${name}`, mode: '100644', type: 'blob', sha: blob.sha }] },
+        body: { base_tree: head.tree.sha, tree },
       })).json();
       const commit = await (await request(`${repoUrl()}/git/commits`, {
         method: 'POST',
-        body: { message: `PDF 업로드: ${name}`, tree: tree.sha, parents: [ref.object.sha] },
+        body: { message: `PDF 업로드: ${name}`, tree: newTree.sha, parents: [ref.object.sha] },
       })).json();
       await request(`${repoUrl()}/git/refs/heads/${CONFIG.branch}`, { method: 'PATCH', body: { sha: commit.sha } });
       return commit.sha;
@@ -225,9 +242,11 @@ export async function getActiveRuns() {
 // 어느 단계에서 왜 실패했는지 알 수 있는 오류로 바꿈
 function stepError(step, e) {
   if (!(e instanceof ApiError)) return e;
-  const why = e.status === 409 || e.status === 422
-    ? 'GitHub가 저장을 거절했습니다 (다른 저장과 겹침). 1~2분 뒤 다시 올려 주세요'
-    : e.message;
+  const why = /too large/i.test(e.detail || '')
+    ? 'GitHub가 한 번에 받기에는 파일이 너무 큽니다'
+    : e.status === 409 || e.status === 422
+      ? 'GitHub가 저장을 거절했습니다 (다른 저장과 겹침). 1~2분 뒤 다시 올려 주세요'
+      : e.message;
   return new ApiError(e.status, `${step} 단계 실패 — ${why}${e.status ? ` [${e.status}${e.detail ? `: ${e.detail}` : ''}]` : ''}`, e.detail);
 }
 

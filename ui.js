@@ -485,8 +485,8 @@ async function onStartUpload() {
   try {
     const result = await uploadAndWatch(file, name, (stage, info) => {
       const mb = (n) => (n / 1048576).toFixed(1);
-      if (stage === 'read') step(2, '파일 읽는 중…');
-      if (stage === 'send') step(5 + Math.round((info.sent / (info.total || 1)) * 55), `올리는 중 ${mb(info.sent)} / ${mb(info.total)}MB`);
+      if (stage === 'read') step(2 + Math.round(((info.sent - 1) / (info.total || 1)) * 55), info.total > 1 ? `파일 읽는 중… (조각 ${info.sent}/${info.total})` : '파일 읽는 중…');
+      if (stage === 'send') step(5 + Math.round((info.sent / (info.total || 1)) * 55), `올리는 중 ${mb(info.sent)} / ${mb(info.total)}MB${info.parts > 1 ? ` (조각 ${info.part}/${info.parts})` : ''}`);
       if (stage === 'retry') step(5, `연결이 불안정해 다시 보내는 중… (${info.sent + 1}/${info.total}번째)`);
       if (stage === 'commit') step(62, '저장 중…');
       if (stage === 'queued') step(70, `자동 작업 대기 중… ${info.min ? `(${info.min}분)` : ''} 이 창을 닫아도 됩니다`);
@@ -630,5 +630,20 @@ function bindEvents() {
   });
 }
 
+// 새 버전이 배포됐는데 브라우저가 예전 파일(최대 10분 보관)을 쓰고 있으면 파일을 새로 받아 다시 열기
+async function checkForUpdate() {
+  try {
+    const text = await (await fetch('config.js', { cache: 'no-store' })).text();
+    const live = text.match(/version:\s*'([^']+)'/)?.[1];
+    if (!live || live === CONFIG.version || sessionStorage.getItem('sf.updatedTo') === live) return;
+    sessionStorage.setItem('sf.updatedTo', live);   // 한 번만 시도 (무한 새로고침 방지)
+    const files = ['./', 'index.html', 'style.css', 'manifest.json', 'config.js', 'cache.js', 'github-api.js', 'search.js',
+      'viewer.js', 'bookmarks.js', 'upload.js', 'ui.js'];
+    await Promise.all(files.map((f) => fetch(f, { cache: 'reload' }).catch(() => {})));
+    location.reload();
+  } catch { /* 확인 못 해도 그대로 사용 */ }
+}
+
 bindEvents();
+checkForUpdate();
 if (getToken()) startApp(); else showLogin();
