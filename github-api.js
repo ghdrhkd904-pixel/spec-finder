@@ -12,8 +12,13 @@ export const clearToken = () => localStorage.removeItem(TOKEN_KEY);
 
 // API 오류를 사용자에게 보여줄 한국어 메시지로 바꾼 예외
 export class ApiError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
+  constructor(status, message, detail = '') { super(message); this.status = status; this.detail = detail; }
 }
+
+// 잠깐 기다리기
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// 다시 시도하면 될 수 있는 오류인지 (연결 끊김, 충돌, GitHub 일시 오류)
+const retryable = (e) => e instanceof ApiError && (e.status === 0 || e.status === 409 || e.status === 422 || e.status >= 500);
 
 // 상태 코드별 쉬운 설명
 function explain(status) {
@@ -44,7 +49,10 @@ async function request(url, { method = 'GET', body, accept = 'application/vnd.gi
     if (e.name === 'AbortError') throw e;
     throw new ApiError(0, '인터넷 연결 또는 회사망에서 api.github.com 접속이 막혔는지 확인해 주세요.');
   }
-  if (!res.ok) throw new ApiError(res.status, explain(res.status));
+  if (!res.ok) {
+    const detail = await res.json().then((j) => j.message || '').catch(() => '');
+    throw new ApiError(res.status, explain(res.status), detail);
+  }
   return res;
 }
 
@@ -158,7 +166,7 @@ function postWithProgress(url, body, onProgress) {
     xhr.upload.onprogress = (e) => onProgress?.(e.loaded, e.total);
     xhr.onload = () => (xhr.status >= 200 && xhr.status < 300
       ? resolve(JSON.parse(xhr.responseText))
-      : reject(new ApiError(xhr.status, explain(xhr.status))));
+      : reject(new ApiError(xhr.status, explain(xhr.status), (() => { try { return JSON.parse(xhr.responseText).message || ''; } catch { return ''; } })())));
     xhr.onerror = () => reject(new ApiError(0, '업로드 중 인터넷 연결이 끊겼습니다.'));
     xhr.send(JSON.stringify(body));
   });
@@ -169,29 +177,58 @@ function postWithProgress(url, body, onProgress) {
 export async function uploadToInbox(file, name, onProgress = () => {}) {
   onProgress('read', 0, 0);
   const content = await fileToBase64(file);
-  const blob = await postWithProgress(`${repoUrl()}/git/blobs`, { content, encoding: 'base64' },
-    (sent, total) => onProgress('send', sent, total));
-  onProgress('commit', 0, 0);
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const ref = await (await request(`${repoUrl()}/git/ref/heads/${CONFIG.branch}`)).json();
-    const head = await (await request(`${repoUrl()}/git/commits/${ref.object.sha}`)).json();
-    const tree = await (await request(`${repoUrl()}/git/trees`, {
-      method: 'POST',
-      body: { base_tree: head.tree.sha, tree: [{ path: `${CONFIG.paths.inbox}/${name}`, mode: '100644', type: 'blob', sha: blob.sha }] },
-    })).json();
-    const commit = await (await request(`${repoUrl()}/git/commits`, {
-      method: 'POST',
-      body: { message: `PDF 업로드: ${name}`, tree: tree.sha, parents: [ref.object.sha] },
-    })).json();
+  // 1) 파일 내용 올리기 — 연결이 끊기거나 GitHub가 잠깐 거절하면 2번 더 시도
+  let blob;
+  for (let attempt = 1; ; attempt++) {
     try {
+      blob = await postWithProgress(`${repoUrl()}/git/blobs`, { content, encoding: 'base64' },
+        (sent, total) => onProgress('send', sent, total));
+      break;
+    } catch (e) {
+      if (!retryable(e) || attempt >= 3) throw stepError('파일 보내기', e);
+      onProgress('retry', attempt, 3);
+      await wait(3000 * attempt);
+    }
+  }
+  // 2) inbox/에 넣는 저장(커밋) — 그 사이 다른 저장(자동 작업 결과 등)이 있으면 최신 기준으로 다시
+  onProgress('commit', 0, 0);
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const ref = await (await request(`${repoUrl()}/git/ref/heads/${CONFIG.branch}`)).json();
+      const head = await (await request(`${repoUrl()}/git/commits/${ref.object.sha}`)).json();
+      const tree = await (await request(`${repoUrl()}/git/trees`, {
+        method: 'POST',
+        body: { base_tree: head.tree.sha, tree: [{ path: `${CONFIG.paths.inbox}/${name}`, mode: '100644', type: 'blob', sha: blob.sha }] },
+      })).json();
+      const commit = await (await request(`${repoUrl()}/git/commits`, {
+        method: 'POST',
+        body: { message: `PDF 업로드: ${name}`, tree: tree.sha, parents: [ref.object.sha] },
+      })).json();
       await request(`${repoUrl()}/git/refs/heads/${CONFIG.branch}`, { method: 'PATCH', body: { sha: commit.sha } });
       return commit.sha;
     } catch (e) {
-      // 그 사이 다른 저장이 있었으면(422) 최신 커밋 기준으로 다시
-      if (!(e instanceof ApiError && e.status === 422) || attempt === 2) throw e;
+      if (!retryable(e) || attempt >= 5) throw stepError('저장', e);
+      await wait(2000 * attempt);
     }
   }
-  throw new ApiError(0, '업로드 저장에 실패했습니다.');
+}
+
+// 지금 진행 중이거나 차례를 기다리는 자동 작업 수와 가장 오래된 것의 경과 분
+export async function getActiveRuns() {
+  const list = await Promise.all(['in_progress', 'queued'].map(async (st) =>
+    (await (await request(`${repoUrl()}/actions/runs?status=${st}&per_page=10`)).json()).workflow_runs || []));
+  const runs = list.flat();
+  const oldest = runs.reduce((t, r) => Math.min(t, Date.parse(r.created_at) || Date.now()), Date.now());
+  return { count: runs.length, minutes: Math.floor((Date.now() - oldest) / 60000) };
+}
+
+// 어느 단계에서 왜 실패했는지 알 수 있는 오류로 바꿈
+function stepError(step, e) {
+  if (!(e instanceof ApiError)) return e;
+  const why = e.status === 409 || e.status === 422
+    ? 'GitHub가 저장을 거절했습니다 (다른 저장과 겹침). 1~2분 뒤 다시 올려 주세요'
+    : e.message;
+  return new ApiError(e.status, `${step} 단계 실패 — ${why}${e.status ? ` [${e.status}${e.detail ? `: ${e.detail}` : ''}]` : ''}`, e.detail);
 }
 
 // 그 커밋으로 시작된 자동 작업(Actions)의 상태 — 아직 안 생겼으면 null

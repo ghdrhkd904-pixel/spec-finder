@@ -2,7 +2,7 @@
 const isLocal = ['localhost', '127.0.0.1'].includes(location.hostname);
 
 export const CONFIG = {
-  version: 'v1.1',
+  version: 'v1.2',
   owner: 'ghdrhkd904-pixel',
   repo: 'spec-library',
   branch: 'main',

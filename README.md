@@ -109,6 +109,8 @@ IEC·AEIC 등 규격 PDF를 키워드로 검색하고, 원본 페이지를 열�
 | 새로 올린 규격이 안 나옴 | [Actions](https://github.com/ghdrhkd904-pixel/spec-library/actions)가 초록색인지 확인 후 ⚙ → 색인 다시 받기 |
 | 업로드 후 "처리에 실패" | Actions의 빨간 줄 → 이유 확인. 실패 파일은 spec-library의 `inbox/failed/`에 `.오류.txt`와 함께 있음 |
 | 즐겨찾기 "저장하지 못했습니다" | 토큰 권한 Contents가 **Read and write** 인지 확인 |
+| 업로드 중 "저장 단계 실패 … 다른 저장과 겹침" | 1~2분 뒤 다시 올리기. 올리다 끊긴 파일은 GitHub에 남지 않으므로 지울 것 없음 |
+| 업로드 창에 "다른 PDF를 처리 중" | 그냥 올려도 됨 (앞 작업이 끝난 뒤 차례로 처리). 스캔본은 1권에 10분 정도 걸림 |
 | 업로드 진행 상태가 안 바뀜 | 토큰 권한 Actions가 **Read-only** 인지 확인 |
 
 ## 진행 단계

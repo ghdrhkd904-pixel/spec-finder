@@ -1,6 +1,6 @@
 // 화면 — 토큰 입력, 검색·결과 목록, 페이지 보기, 즐겨찾기, PDF 추가, 설정
 import { CONFIG } from './config.js';
-import { getToken, setToken, clearToken, checkConnection, ApiError } from './github-api.js';
+import { getToken, setToken, clearToken, checkConnection, getActiveRuns, ApiError } from './github-api.js';
 import { loadIndex, loadSynonyms, search, findClause, getDoc, getDocs, clauseCount, snippet, nearestClause } from './search.js';
 import { openPdf, renderPage, enablePinch } from './viewer.js';
 import { cacheClear } from './cache.js';
@@ -432,12 +432,23 @@ function openUpload() {
     $('#up-progress').hidden = true;
   }
   $('#upload').showModal();
+  noteActiveRuns();
 }
 
 // 업로드 창 안내 문구
 function setUploadMsg(text, error = false) {
   $('#up-msg').textContent = text;
   $('#up-msg').className = error ? 'msg error' : 'msg';
+}
+
+// 다른 PDF를 처리 중이면 업로드 창에 알려줌 (막지는 않음 — 끝난 뒤 차례로 처리됨)
+async function noteActiveRuns() {
+  try {
+    const a = await getActiveRuns();
+    const el = $('#up-busy');
+    el.hidden = !a.count;
+    el.textContent = a.count ? `ℹ 다른 PDF를 처리 중입니다 (${a.minutes}분째). 지금 올려도 되며, 앞 작업이 끝난 뒤 차례로 처리됩니다.` : '';
+  } catch { /* 확인 못 해도 업로드는 가능 */ }
 }
 
 // 파일을 고르면 저장할 파일명을 규칙에 맞게 채움
@@ -458,7 +469,8 @@ async function onStartUpload() {
   const problem = checkFile(file, name);
   if (problem) { setUploadMsg(problem, true); return; }
   const same = getDoc(docIdFromName(name));
-  if (same && !confirm(`${docLabel(same)} 규격이 이미 있습니다. 새 파일로 교체할까요? (즐겨찾기는 그대로 남습니다)`)) return;
+  if (same && !confirm(`${docLabel(same)}은(는) 이미 등록되어 있습니다 (${same.pages}쪽 · 등록 ${(same.addedAt || '').slice(0, 10)}).\n\n` +
+    '다시 올릴 필요가 없으면 [취소]를 누르세요.\n새 파일로 교체하려면 [확인]을 누르세요. (즐겨찾기는 그대로 남습니다)')) return;
 
   state.uploading = true;
   $('#up-start').disabled = true;
@@ -475,6 +487,7 @@ async function onStartUpload() {
       const mb = (n) => (n / 1048576).toFixed(1);
       if (stage === 'read') step(2, '파일 읽는 중…');
       if (stage === 'send') step(5 + Math.round((info.sent / (info.total || 1)) * 55), `올리는 중 ${mb(info.sent)} / ${mb(info.total)}MB`);
+      if (stage === 'retry') step(5, `연결이 불안정해 다시 보내는 중… (${info.sent + 1}/${info.total}번째)`);
       if (stage === 'commit') step(62, '저장 중…');
       if (stage === 'queued') step(70, `자동 작업 대기 중… ${info.min ? `(${info.min}분)` : ''} 이 창을 닫아도 됩니다`);
       if (stage === 'in_progress') step(85, `글자 인식·색인 만드는 중… (${info.min}분) 이 창을 닫아도 됩니다`);
